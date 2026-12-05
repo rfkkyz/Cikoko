@@ -1,8 +1,70 @@
-import React, { createContext, useCallback, useContext, useState, useEffect } from 'react';
+import React, { useCallback, useContext, useState, useEffect } from 'react';
 import { useSettings } from './SettingsContext';
 import { getProductVariants } from '../data/productVariants';
+import { CartContext } from './cartContextState';
 
-const CartContext = createContext();
+function resolveAvailableStock(product, options) {
+  if (options.stock !== undefined && options.stock !== null) {
+    return Math.max(0, Number(options.stock));
+  }
+  if (product.stock !== undefined && product.stock !== null) {
+    return Math.max(0, Number(product.stock));
+  }
+  return null;
+}
+
+function upsertCartItem(
+  prev,
+  product,
+  qtyToAdd,
+  options,
+  availableStock,
+  { exclusiveSelect = false, replaceQuantity = false } = {}
+) {
+  const selectedVariant = options.variant || 'Standard Ready Stock';
+  const selectedVariantId = options.variantId || null;
+  const existingIndex = prev.findIndex(
+    (item) =>
+      item.id === product.id &&
+      item.selectedVariant === selectedVariant &&
+      (item.selectedVariantId || null) === selectedVariantId
+  );
+
+  const base = exclusiveSelect ? prev.map((item) => ({ ...item, selected: false })) : prev;
+
+  if (existingIndex > -1) {
+    return base.map((item, idx) => {
+      if (idx !== existingIndex) return item;
+      const cap = availableStock ?? item.maxStock ?? null;
+      const targetQty = replaceQuantity ? qtyToAdd : item.quantity + qtyToAdd;
+      return {
+        ...item,
+        price: Number(product.price),
+        maxStock: cap,
+        quantity: cap !== null ? Math.min(cap, targetQty) : targetQty,
+        selected: true,
+      };
+    });
+  }
+
+  const initialQty = availableStock !== null ? Math.min(availableStock, qtyToAdd) : qtyToAdd;
+  return [
+    ...base,
+    {
+      id: product.id,
+      name: product.name,
+      price: Number(product.price),
+      image: options.image || product.image,
+      quantity: initialQty,
+      maxStock: availableStock,
+      selectedVariant,
+      selectedVariantId,
+      dimensions: product.dimensions || '',
+      material: product.material || '',
+      selected: true,
+    },
+  ];
+}
 
 export function CartProvider({ children }) {
   const { settings } = useSettings();
@@ -31,60 +93,18 @@ export function CartProvider({ children }) {
 
   const addToCart = useCallback((product, quantity = 1, options = {}) => {
     const qtyToAdd = Math.max(1, Number(quantity) || 1);
-    const availableStock =
-      options.stock !== undefined && options.stock !== null
-        ? Math.max(0, Number(options.stock))
-        : product.stock !== undefined && product.stock !== null
-          ? Math.max(0, Number(product.stock))
-          : null;
+    const availableStock = resolveAvailableStock(product, options);
 
     if (availableStock !== null && availableStock <= 0) {
       return false;
     }
 
-    setItems((prev) => {
-      const selectedVariant = options.variant || 'Standard Ready Stock';
-      const selectedVariantId = options.variantId || null;
-      const existingIndex = prev.findIndex(
-        (item) =>
-          item.id === product.id &&
-          item.selectedVariant === selectedVariant &&
-          (item.selectedVariantId || null) === selectedVariantId
-      );
-
-      if (existingIndex > -1) {
-        return prev.map((item, idx) => {
-          if (idx !== existingIndex) return item;
-          const cap = availableStock ?? item.maxStock ?? null;
-          const nextQty = item.quantity + qtyToAdd;
-          return {
-            ...item,
-            price: Number(product.price),
-            maxStock: cap,
-            quantity: cap !== null ? Math.min(cap, nextQty) : nextQty,
-            selected: true,
-          };
-        });
-      }
-
-      const initialQty = availableStock !== null ? Math.min(availableStock, qtyToAdd) : qtyToAdd;
-      return [
-        ...prev,
-        {
-          id: product.id,
-          name: product.name,
-          price: Number(product.price),
-          image: options.image || product.image,
-          quantity: initialQty,
-          maxStock: availableStock,
-          selectedVariant,
-          selectedVariantId,
-          dimensions: product.dimensions || '',
-          material: product.material || '',
-          selected: true,
-        },
-      ];
-    });
+    setItems((prev) =>
+      upsertCartItem(prev, product, qtyToAdd, options, availableStock, {
+        exclusiveSelect: false,
+        replaceQuantity: false,
+      })
+    );
 
     setLastAdded({
       id: product.id,
@@ -94,6 +114,24 @@ export function CartProvider({ children }) {
       sourceRect: options.sourceRect || null,
       ts: Date.now(),
     });
+    return true;
+  }, []);
+
+  const buyNow = useCallback((product, quantity = 1, options = {}) => {
+    const qtyToAdd = Math.max(1, Number(quantity) || 1);
+    const availableStock = resolveAvailableStock(product, options);
+
+    if (availableStock !== null && availableStock <= 0) {
+      return false;
+    }
+
+    setItems((prev) =>
+      upsertCartItem(prev, product, qtyToAdd, options, availableStock, {
+        exclusiveSelect: true,
+        replaceQuantity: true,
+      })
+    );
+    setIsCartOpen(true);
     return true;
   }, []);
 
@@ -268,6 +306,7 @@ export function CartProvider({ children }) {
         setIsCartOpen,
         lastAdded,
         addToCart,
+        buyNow,
         removeFromCart,
         updateQuantity,
         toggleItemSelected,
@@ -286,8 +325,32 @@ export function CartProvider({ children }) {
   );
 }
 
+const FALLBACK_CART = {
+  items: [],
+  selectedItems: [],
+  selectedCount: 0,
+  selectedAmount: 0,
+  allSelected: false,
+  isCartOpen: false,
+  setIsCartOpen: () => {},
+  lastAdded: null,
+  addToCart: () => false,
+  buyNow: () => false,
+  removeFromCart: () => {},
+  updateQuantity: () => {},
+  toggleItemSelected: () => {},
+  toggleSelectAll: () => {},
+  removeSelectedItems: () => {},
+  clearCart: () => {},
+  syncWithCatalog: () => {},
+  totalCount: 0,
+  totalAmount: 0,
+  formatRupiah: (n) => `Rp ${Number(n || 0).toLocaleString('id-ID')}`,
+  generateWhatsAppCheckout: () => '#',
+};
+
 export function useCart() {
   const context = useContext(CartContext);
-  if (!context) throw new Error('useCart must be used within a CartProvider');
+  if (!context) return FALLBACK_CART;
   return context;
 }

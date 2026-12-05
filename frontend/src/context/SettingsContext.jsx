@@ -1,9 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { FALLBACK_SETTINGS } from '../data/fallbackData';
 import { fetchSettings } from '../services/api';
 import { evaluateStoreStatus } from '../utils/storeStatus';
-
-const SettingsContext = createContext(null);
+import { SettingsContext } from './settingsContextState';
 
 function normalizeSettings(raw) {
   const merged = { ...FALLBACK_SETTINGS, ...(raw || {}) };

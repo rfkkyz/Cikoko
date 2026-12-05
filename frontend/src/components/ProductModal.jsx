@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Star, ShoppingBag, MessageCircle, ShieldCheck, Truck, RefreshCw, Check, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, Star, ShoppingBag, ShoppingCart, ShieldCheck, Truck, RefreshCw, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCart } from '../context/CartContext';
-import { useSettings } from '../context/SettingsContext';
 import { getProductVariants } from '../data/productVariants';
 
 export default function ProductModal({ product, initialVariant = null, onClose }) {
-  const { addToCart, formatRupiah } = useCart();
-  const { settings } = useSettings();
+  const { addToCart, buyNow, formatRupiah } = useCart();
   const variants = useMemo(() => getProductVariants(product), [product]);
 
   const [quantity, setQuantity] = useState(1);
@@ -69,10 +67,17 @@ export default function ProductModal({ product, initialVariant = null, onClose }
     }, 900);
   };
 
-  const handleDirectWhatsApp = () => {
-    const waNumber = String(settings.whatsapp || '6287748458080').replace(/[^\d]/g, '');
-    const message = `Halo Admin Cikoko Collection, saya mau order:\n\n*${product.name}*\n• Jumlah: ${safeQuantity} unit\n• Pilihan: ${selectedVariant}\n• Harga Satuan: ${formatRupiah(priceNum)}\n• Total: ${formatRupiah(priceNum * safeQuantity)}\n\nMohon info ketersediaan stok & ongkir ke alamat saya. Terima kasih!`;
-    window.open(`https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+  const handleBuyNow = () => {
+    if (isOutOfStock) return;
+    const ok = buyNow(product, safeQuantity, {
+      variant: selectedVariant,
+      variantId: activeVariantObj?.id,
+      stock: availableStock,
+      image: displayedImage,
+    });
+    if (ok) {
+      onClose();
+    }
   };
 
   const featuresList = typeof product.features === 'string'
@@ -334,28 +339,33 @@ export default function ProductModal({ product, initialVariant = null, onClose }
             </div>
 
             <div className="space-y-2 pt-4 border-t border-stone-100">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   disabled={isOutOfStock}
                   onClick={handleAddToCart}
-                  className={`w-full flex items-center justify-center gap-2 font-bold py-3 px-4 rounded-xl text-xs sm:text-sm transition-all shadow-sm ${
+                  className={`w-full flex items-center justify-center gap-1.5 font-bold py-3 px-3 rounded-xl text-xs sm:text-sm border transition-all ${
+                    isOutOfStock
+                      ? 'bg-stone-100 border-stone-200 text-stone-400 cursor-not-allowed'
+                      : 'bg-amber-50 hover:bg-amber-100 border-amber-400 text-amber-900 active:scale-98 cursor-pointer'
+                  }`}
+                >
+                  <ShoppingCart className="w-4 h-4 shrink-0" />
+                  <span>{isOutOfStock ? 'Stok Habis' : 'Masukkan Keranjang'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isOutOfStock}
+                  onClick={handleBuyNow}
+                  className={`w-full flex items-center justify-center gap-1.5 font-extrabold py-3 px-3 rounded-xl text-xs sm:text-sm transition-all shadow-sm ${
                     isOutOfStock
                       ? 'bg-stone-200 text-stone-500 cursor-not-allowed'
                       : 'bg-amber-400 hover:bg-amber-500 text-stone-950 active:scale-98 cursor-pointer'
                   }`}
                 >
-                  <ShoppingBag className="w-4 h-4" />
-                  <span>{isOutOfStock ? 'Stok Habis' : 'Tambah Keranjang'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDirectWhatsApp}
-                  className="w-full flex items-center justify-center gap-2 bg-stone-900 hover:bg-stone-800 text-white font-bold py-3 px-4 rounded-xl text-xs sm:text-sm transition-all shadow-sm active:scale-98 cursor-pointer"
-                >
-                  <MessageCircle className="w-4 h-4 text-emerald-400" />
-                  <span>Pesan via WhatsApp</span>
+                  <ShoppingBag className="w-4 h-4 shrink-0" />
+                  <span>{isOutOfStock ? 'Habis' : 'Beli Sekarang'}</span>
                 </button>
               </div>
 
