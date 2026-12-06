@@ -214,9 +214,7 @@ a {
   }
 
   .cikoko-receipt-modal-backdrop,
-  .cikoko-receipt-modal-panel,
-  .cikoko-cart-drawer-shell,
-  .cikoko-cart-drawer-body {
+  .cikoko-receipt-modal-panel {
     position: static !important;
     max-height: none !important;
     height: auto !important;
