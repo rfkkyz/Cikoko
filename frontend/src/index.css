@@ -195,3 +195,55 @@ a {
 ::-webkit-scrollbar-thumb:hover {
   background: #f59e0b;
 }
+
+/* Thermal receipt print styling */
+@media print {
+  @page {
+    margin: 8mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .cikoko-receipt-modal-backdrop,
+  .cikoko-receipt-modal-panel,
+  .cikoko-cart-drawer-shell,
+  .cikoko-cart-drawer-body {
+    position: static !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    backdrop-filter: none !important;
+    transform: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .cikoko-receipt-print-root,
+  .cikoko-receipt-print-root * {
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .cikoko-receipt-print-root {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    padding: 8px 0 !important;
+    background: #ffffff !important;
+  }
+}

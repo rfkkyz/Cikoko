@@ -9,12 +9,14 @@ import {
   MapPin,
   MessageCircle,
   PackageCheck,
+  ReceiptText,
   RefreshCw,
   Search,
   Upload,
   X,
   XCircle,
 } from 'lucide-react';
+import { OrderReceiptModal } from './OrderReceipt';
 import { useSettings } from '../context/SettingsContext';
 import {
   getDeliveryMethodMeta,
@@ -49,15 +51,16 @@ export default function OrderTrackerModal({
   const [payingOrderCode, setPayingOrderCode] = useState('');
   const [proofFilesByOrder, setProofFilesByOrder] = useState({});
   const [actionMessage, setActionMessage] = useState('');
+  const [receiptOrder, setReceiptOrder] = useState(null);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape' && !receiptOrder) onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, receiptOrder, onClose]);
 
   if (!isOpen) return null;
 
@@ -391,6 +394,17 @@ export default function OrderTrackerModal({
                       </div>
                     )}
 
+                    <div className="pt-2 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setReceiptOrder(order)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[11px] font-extrabold transition-colors cursor-pointer"
+                      >
+                        <ReceiptText className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Lihat Struk &amp; Barkot</span>
+                      </button>
+                    </div>
+
                     {!order.offline && !isCash && !paymentMeta.isPaid && !paymentMeta.isPendingVerification && statusMeta.key !== 'cancelled' && (
                       <div className="pt-2 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2">
                         <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-stone-300 bg-stone-50 hover:bg-amber-50 text-[11px] font-semibold text-stone-700 cursor-pointer">
@@ -436,6 +450,12 @@ export default function OrderTrackerModal({
           </div>
         </div>
       </section>
+
+      <OrderReceiptModal
+        isOpen={Boolean(receiptOrder)}
+        onClose={() => setReceiptOrder(null)}
+        order={receiptOrder}
+      />
     </div>
   );
 }

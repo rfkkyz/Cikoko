@@ -23,6 +23,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import OrderReceipt, { OrderReceiptModal } from './OrderReceipt';
 import { useCart } from '../context/CartContext';
 import { useSettings } from '../context/SettingsContext';
 import { submitOrder } from '../services/api';
@@ -77,27 +78,30 @@ export default function CartDrawer({
   const [paymentError, setPaymentError] = useState('');
   const [orderSuccess, setOrderSuccess] = useState(null);
   const [proofFile, setProofFile] = useState(null);
+  const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
 
   const handleCloseDrawer = () => {
     setIsCartOpen(false);
     setOrderSuccess(null);
     setProofFile(null);
     setPaymentError('');
+    setIsReceiptModalOpen(false);
   };
 
   useEffect(() => {
     if (!isCartOpen) return;
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !isReceiptModalOpen) {
         setIsCartOpen(false);
         setOrderSuccess(null);
         setProofFile(null);
         setPaymentError('');
+        setIsReceiptModalOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isCartOpen, setIsCartOpen]);
+  }, [isCartOpen, isReceiptModalOpen, setIsCartOpen]);
 
   const showingOrderSuccess = Boolean(orderSuccess);
 
@@ -123,6 +127,25 @@ export default function CartDrawer({
   const paymentMeta = getPaymentStatusMeta(activePaymentStatus);
   const deliveryMeta = getDeliveryMethodMeta(activeDeliveryMethod);
   const isCashOrder = isCashPaymentMethod(orderSuccess?.payment_method);
+
+  const receiptOrderData = showingOrderSuccess
+    ? {
+        order_code: orderSuccess.code,
+        offline: orderSuccess.offline,
+        created_at: liveTrackedOrder?.created_at || orderSuccess.created_at,
+        customer_name: orderSuccess.customer?.name,
+        customer_phone: orderSuccess.customer?.phone,
+        customer_address: orderSuccess.customer?.address,
+        city: orderSuccess.customer?.city,
+        notes: orderSuccess.notes || orderSuccess.customer?.notes || '',
+        delivery_method: activeDeliveryMethod,
+        payment_method: orderSuccess.payment_method,
+        payment_status: activePaymentStatus,
+        status: activeOrderStatus,
+        total_amount: orderSuccess.totalAmount,
+        items: orderSuccess.items,
+      }
+    : null;
 
   const handleDeliveryChange = (nextDelivery) => {
     setCustomer((prev) => {
@@ -210,6 +233,8 @@ export default function CartDrawer({
       setOrderSuccess({
         code,
         offline: isOffline,
+        created_at: createdRecord.created_at || new Date().toISOString(),
+        notes: orderData.notes,
         customer: {
           ...customer,
           name: cleanName,
@@ -282,19 +307,19 @@ export default function CartDrawer({
         className="absolute inset-0 bg-amber-950/35 backdrop-blur-xs transition-opacity animate-fadeIn"
       ></div>
 
-      <div className="fixed inset-y-0 right-0 w-full max-w-md flex">
+      <div className="fixed inset-y-0 right-0 w-full max-w-md flex cikoko-cart-drawer-shell">
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Keranjang Belanja"
-          className="w-full max-w-md bg-white shadow-2xl flex flex-col justify-between"
+          className="w-full max-w-md bg-white shadow-2xl flex flex-col justify-between cikoko-cart-drawer-shell"
         >
           {/* Header */}
-          <div className="p-4 sm:p-5 border-b border-stone-100 flex items-center justify-between bg-stone-50">
+          <div className="p-4 sm:p-5 border-b border-stone-100 flex items-center justify-between bg-stone-50 print:hidden">
             <div className="flex items-center gap-2">
               <ShoppingBag className="w-5 h-5 text-amber-500" />
               <h3 className="font-black text-stone-900 text-base">
-                {showingOrderSuccess ? 'Pembayaran & Status Pesanan' : `Keranjang Belanja (${totalCount})`}
+                {showingOrderSuccess ? 'Struk & Status Pesanan' : `Keranjang Belanja (${totalCount})`}
               </h3>
             </div>
             <button
@@ -308,7 +333,7 @@ export default function CartDrawer({
           </div>
 
           {/* Body Content */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 cikoko-cart-drawer-body">
             {storeStatus && !storeStatus.isOpen && (
               <div className="rounded-2xl bg-stone-900 text-white p-3.5 space-y-2 border border-amber-400/40">
                 <div className="flex items-center gap-2 text-amber-300">
@@ -415,56 +440,45 @@ export default function CartDrawer({
                   </div>
                 )}
 
-                <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200 text-left text-xs space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p>
-                      <strong>Kode Order:</strong>{' '}
-                      <span className="font-mono text-amber-700 font-bold">{orderSuccess.code}</span>
-                    </p>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${deliveryMeta.badgeClass}`}>
-                        {deliveryMeta.label}
-                      </span>
-                      <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${paymentMeta.badgeClass}`}>
-                        {paymentMeta.label}
-                      </span>
-                      <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusMeta.badgeClass}`}>
-                        {statusMeta.label}
-                      </span>
-                    </div>
-                  </div>
-                  <p><strong>Nama:</strong> {orderSuccess.customer.name}</p>
-                  <p><strong>WhatsApp:</strong> {orderSuccess.customer.phone}</p>
-                  <p><strong>Pengambilan:</strong> {deliveryMeta.label}</p>
-                  {deliveryMeta.isPickup ? (
-                    <div className="rounded-xl bg-sky-50 border border-sky-200 p-2.5 text-[11px] text-sky-900 space-y-1">
-                      <p className="font-bold">Lokasi Ambil Pesanan:</p>
-                      <p>{settings.address}</p>
-                      <a
-                        href={settings.google_maps_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-bold text-sky-700 hover:underline"
-                      >
-                        <span>Buka Google Maps</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </div>
-                  ) : (
-                    <p><strong>Alamat:</strong> {orderSuccess.customer.address} ({orderSuccess.customer.city})</p>
-                  )}
-                  <p><strong>Metode Bayar:</strong> {orderSuccess.payment_method}</p>
-                  <p><strong>Total:</strong> <span className="font-extrabold text-amber-700">{formatRupiah(orderSuccess.totalAmount)}</span></p>
-
-                  <div className="pt-2 border-t border-stone-200">
-                    <p className="font-bold text-stone-800 mb-1">Rincian produk:</p>
-                    {orderSuccess.items.map((item, index) => (
-                      <p key={`${item.id}-${index}`} className="text-stone-600">
-                        {item.name} — {item.selectedVariant || 'Standard Ready Stock'} × {item.quantity}
-                      </p>
-                    ))}
-                  </div>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold ${deliveryMeta.badgeClass}`}>
+                    {deliveryMeta.label}
+                  </span>
+                  <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold ${paymentMeta.badgeClass}`}>
+                    {paymentMeta.label}
+                  </span>
+                  <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold ${statusMeta.badgeClass}`}>
+                    {statusMeta.label}
+                  </span>
                 </div>
+
+                {deliveryMeta.isPickup && (
+                  <div className="rounded-2xl bg-sky-50 border border-sky-200 p-3 text-left text-[11px] text-sky-900 space-y-1">
+                    <p className="font-bold">Lokasi Ambil Pesanan:</p>
+                    <p>{settings.address}</p>
+                    <a
+                      href={settings.google_maps_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-bold text-sky-700 hover:underline"
+                    >
+                      <span>Buka Google Maps</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                )}
+
+                {/* Struk Belanja + Barkot Toko */}
+                {receiptOrderData && (
+                  <div className="rounded-2xl bg-amber-50/70 border border-amber-200/80 p-3 sm:p-4">
+                    <OrderReceipt
+                      order={receiptOrderData}
+                      compact
+                      printable={!isReceiptModalOpen}
+                      onOpenFullView={() => setIsReceiptModalOpen(true)}
+                    />
+                  </div>
+                )}
 
                 {/* Payment Step: only for online non-cash orders not yet paid or awaiting verification */}
                 {!orderSuccess.offline && !isCashOrder && !paymentMeta.isPaid && !paymentMeta.isPendingVerification && statusMeta.key !== 'cancelled' && (
@@ -942,6 +956,12 @@ export default function CartDrawer({
           )}
         </div>
       </div>
+
+      <OrderReceiptModal
+        isOpen={isReceiptModalOpen}
+        onClose={() => setIsReceiptModalOpen(false)}
+        order={receiptOrderData}
+      />
     </div>
   );
 }

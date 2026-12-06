@@ -9,18 +9,21 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock3,
   Database,
   Download,
   ImagePlus,
   Home,
   Inbox,
   Loader2,
+  MapPin,
   LogOut,
   Menu,
   MoreVertical,
   Package,
   Pencil,
   Plus,
+  Printer,
   Save,
   Search,
   Settings,
@@ -34,6 +37,7 @@ import {
 } from 'lucide-react';
 import { FALLBACK_PRODUCTS } from '../data/fallbackData';
 import WebsiteContentManager from './WebsiteContentManager';
+import { OrderReceiptModal } from './OrderReceipt';
 import {
   fetchOrders,
   fetchInquiries,
@@ -73,6 +77,7 @@ const formatRupiah = (value) =>
   }).format(Number(value || 0));
 
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const WEEKDAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const MONTHS_FULL = [
   'Januari',
   'Februari',
@@ -243,6 +248,7 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
   const [todayDate] = useState(() => new Date());
   const [storeNow, setStoreNow] = useState(() => new Date());
   const [calendarDate, setCalendarDate] = useState(() => new Date());
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState(() => new Date());
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [productForm, setProductForm] = useState(EMPTY_PRODUCT_FORM);
@@ -254,6 +260,7 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
   const [productDeleting, setProductDeleting] = useState(false);
   const [orderStatusFilter, setOrderStatusFilter] = useState('all');
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [isAdminReceiptOpen, setIsAdminReceiptOpen] = useState(false);
   const [updatingOrderKey, setUpdatingOrderKey] = useState(null);
   const [orderActionFeedback, setOrderActionFeedback] = useState(null);
   const [inquiryActionId, setInquiryActionId] = useState(null);
@@ -509,6 +516,48 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
     );
   }, [orders, search]);
 
+  const orderLocationAndTimeStats = useMemo(() => {
+    const cityCounts = new Map();
+    const hourCounts = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0 }));
+    const dayCounts = Array.from({ length: 7 }, (_, day) => ({ day, name: WEEKDAY_NAMES[day], count: 0 }));
+    let includedOrderCount = 0;
+
+    orders.forEach((order) => {
+      if (getOrderStatusMeta(order.status).key === 'cancelled') return;
+      includedOrderCount += 1;
+
+      const createdAt = order.created_at
+        ? new Date(String(order.created_at).replace(' ', 'T'))
+        : null;
+      if (createdAt && !Number.isNaN(createdAt.getTime())) {
+        hourCounts[createdAt.getHours()].count += 1;
+        dayCounts[createdAt.getDay()].count += 1;
+      }
+
+      if (!getDeliveryMethodMeta(order.delivery_method).isPickup) {
+        const city = String(order.city || '').trim() || 'Daerah tidak dicantumkan';
+        const cityKey = city.toLocaleLowerCase('id-ID');
+        const current = cityCounts.get(cityKey) || { name: city, count: 0 };
+        current.count += 1;
+        cityCounts.set(cityKey, current);
+      }
+    });
+
+    return {
+      includedOrderCount,
+      cities: Array.from(cityCounts.values())
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'id'))
+        .slice(0, 5),
+      hours: hourCounts
+        .filter((entry) => entry.count > 0)
+        .sort((a, b) => b.count - a.count || a.hour - b.hour)
+        .slice(0, 5),
+      days: dayCounts
+        .filter((entry) => entry.count > 0)
+        .sort((a, b) => b.count - a.count || a.day - b.day),
+    };
+  }, [orders]);
+
   const filteredProducts = useMemo(() => {
     const query = search.trim().toLowerCase();
     if (!query) return products;
@@ -541,6 +590,42 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
       return true;
     });
   }, [filteredOrders, orderStatusFilter]);
+
+  const selectedDateOrders = useMemo(() => {
+    const selectedYear = selectedCalendarDate.getFullYear();
+    const selectedMonth = selectedCalendarDate.getMonth();
+    const selectedDay = selectedCalendarDate.getDate();
+
+    return orders.filter((order) => {
+      if (!order.created_at) return false;
+      const createdAt = new Date(String(order.created_at).replace(' ', 'T'));
+      return (
+        !Number.isNaN(createdAt.getTime()) &&
+        createdAt.getFullYear() === selectedYear &&
+        createdAt.getMonth() === selectedMonth &&
+        createdAt.getDate() === selectedDay
+      );
+    });
+  }, [orders, selectedCalendarDate]);
+
+  const selectedDateStats = useMemo(() => {
+    const activeOrdersForDate = selectedDateOrders.filter(
+      (order) => getOrderStatusMeta(order.status).key !== 'cancelled'
+    );
+    const paidAmount = activeOrdersForDate.reduce(
+      (sum, order) =>
+        getPaymentStatusMeta(order.payment_status).isPaid
+          ? sum + Number(order.total_amount || 0)
+          : sum,
+      0
+    );
+
+    return {
+      activeCount: activeOrdersForDate.length,
+      cancelledCount: selectedDateOrders.length - activeOrdersForDate.length,
+      paidAmount,
+    };
+  }, [selectedDateOrders]);
 
   const customersList = useMemo(() => {
     const map = new Map();
@@ -1007,6 +1092,84 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
     setCalendarDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + delta, 1));
   };
 
+  const selectToday = () => {
+    const today = new Date();
+    setCalendarDate(today);
+    setSelectedCalendarDate(today);
+  };
+
+  const isSelectedCalendarDay = (day) =>
+    selectedCalendarDate.getFullYear() === calendarDate.getFullYear() &&
+    selectedCalendarDate.getMonth() === calendarDate.getMonth() &&
+    selectedCalendarDate.getDate() === day;
+
+  const selectedDateLabel = new Intl.DateTimeFormat('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(selectedCalendarDate);
+
+  const selectedDateSummaryPanel = (
+    <article className="rounded-2xl border border-amber-100 bg-white p-4 shadow-[0_8px_30px_rgba(245,158,11,0.06)] sm:p-5">
+      <div className="mb-3">
+        <h3 className="text-sm font-extrabold text-neutral-900">Ringkasan {selectedDateLabel}</h3>
+        <p className="mt-0.5 text-xs text-neutral-500">
+          Dari pesanan yang dimuat admin (maksimal 200 terbaru).
+        </p>
+      </div>
+
+      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <div className="rounded-xl bg-amber-50 p-3">
+          <p className="text-[10px] font-semibold text-neutral-500">Pesanan aktif</p>
+          <p className="mt-0.5 text-lg font-extrabold text-neutral-900">{selectedDateStats.activeCount}</p>
+        </div>
+        <div className="rounded-xl bg-emerald-50 p-3">
+          <p className="text-[10px] font-semibold text-neutral-500">Pembayaran lunas</p>
+          <p className="mt-0.5 truncate text-sm font-extrabold text-emerald-800">
+            {formatRupiah(selectedDateStats.paidAmount)}
+          </p>
+        </div>
+        <div className="rounded-xl bg-rose-50 p-3">
+          <p className="text-[10px] font-semibold text-neutral-500">Dibatalkan</p>
+          <p className="mt-0.5 text-lg font-extrabold text-rose-700">{selectedDateStats.cancelledCount}</p>
+        </div>
+      </div>
+
+      {selectedDateOrders.length > 0 ? (
+        <div className="max-h-64 space-y-2 overflow-y-auto">
+          {selectedDateOrders.map((order) => {
+            const status = getStatusBadge(order.status);
+            return (
+              <button
+                key={order.id || order.order_code}
+                type="button"
+                onClick={() => setSelectedOrder(order)}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-amber-100 bg-[#fffdf5] p-3 text-left transition-colors hover:bg-amber-50"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-extrabold text-neutral-900">
+                    {order.order_code || 'Pesanan'} · {order.customer_name || 'Pelanggan'}
+                  </span>
+                  <span className={`mt-1 inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${status.cls}`}>
+                    {status.label}
+                  </span>
+                </span>
+                <span className="shrink-0 text-xs font-extrabold text-neutral-800">
+                  {formatRupiah(order.total_amount)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="rounded-xl bg-[#fffdf5] p-4 text-center text-xs text-neutral-500">
+          Belum ada pesanan pada tanggal ini.
+        </p>
+      )}
+    </article>
+  );
+
   const safeHoveredIndex = Math.min(hoveredMonth, chartGeometry.createdPoints.length - 1);
   const activePoint = chartGeometry.createdPoints[safeHoveredIndex] || chartGeometry.createdPoints[0];
   const activeCompleted =
@@ -1149,8 +1312,8 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
       <div className="lg:pl-[248px]">
         {/* Top Bar */}
         <header className="sticky top-0 z-30 bg-[#fffdf5]/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 pt-3 pb-2">
-          <div className="max-w-[1500px] mx-auto flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 flex-1 max-w-md">
+          <div className="max-w-[1500px] mx-auto flex items-center justify-between gap-2 sm:gap-3">
+            <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 max-w-md">
               <button
                 onClick={() => setMobileMenuOpen(true)}
                 className="lg:hidden p-2.5 rounded-xl bg-white border border-amber-100 text-neutral-700 shadow-xs"
@@ -1159,7 +1322,7 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
                 <Menu className="w-5 h-5" />
               </button>
 
-              <label className="flex items-center justify-between gap-2 h-11 w-full px-3.5 rounded-xl bg-white border border-amber-100 shadow-[0_4px_20px_rgba(245,158,11,0.05)] focus-within:border-amber-400 transition-colors">
+              <label className="flex min-w-0 items-center justify-between gap-2 h-11 w-full px-3 sm:px-3.5 rounded-xl bg-white border border-amber-100 shadow-[0_4px_20px_rgba(245,158,11,0.05)] focus-within:border-amber-400 transition-colors">
                 <span className="flex items-center gap-2.5 flex-1 min-w-0">
                   <Search className="w-4 h-4 text-neutral-400 shrink-0" />
                   <input
@@ -1274,7 +1437,7 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
           </div>
         </header>
 
-        <main className="px-4 sm:px-6 lg:px-8 pb-8 pt-2 max-w-[1500px] mx-auto space-y-5">
+        <main className="px-3 sm:px-6 lg:px-8 pb-8 pt-2 max-w-[1500px] mx-auto space-y-5">
           {sessionExpired && (
             <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-rose-800">
               <span>Sesi login admin Anda telah berakhir. Silakan login kembali untuk melanjutkan perubahan data.</span>
@@ -1340,24 +1503,24 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
           </section>
 
           {/* 4 KPI Stat Cards */}
-          <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <section className="grid grid-cols-2 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
             {stats.map((stat) => {
               const Icon = stat.icon;
               return (
                 <article
                   key={stat.label}
-                  className="bg-white border border-amber-100 rounded-2xl p-5 shadow-[0_8px_30px_rgba(245,158,11,0.06)] transition-all hover:-translate-y-0.5 hover:shadow-[0_12px_32px_rgba(245,158,11,0.12)]"
+                  className="bg-white border border-amber-100 rounded-2xl p-3 sm:p-5 shadow-[0_8px_30px_rgba(245,158,11,0.06)] transition-all hover:-translate-y-0.5 hover:shadow-[0_12px_32px_rgba(245,158,11,0.12)]"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <span
-                        className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${stat.iconBg}`}
+                        className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 ${stat.iconBg}`}
                       >
-                        <Icon className="w-5 h-5" />
+                        <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
                       </span>
                       <div className="min-w-0">
                         <p className="text-xs font-medium text-neutral-500">{stat.label}</p>
-                        <p className="mt-0.5 text-xl sm:text-2xl font-extrabold tracking-tight truncate">
+                        <p className="mt-0.5 text-lg sm:text-2xl font-extrabold tracking-tight truncate">
                           {stat.value}
                         </p>
                       </div>
@@ -1393,6 +1556,7 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
               );
             })}
           </section>
+
             </>
           )}
 
@@ -1691,13 +1855,20 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
           )}
 
           {activeSection === 'Kalender' && (
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              <article className="lg:col-span-5 bg-white border border-amber-100 rounded-2xl p-5 sm:p-6 shadow-[0_8px_30px_rgba(245,158,11,0.06)]">
+            <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+              <article className="lg:col-span-5 bg-white border border-amber-100 rounded-2xl p-3 sm:p-6 shadow-[0_8px_30px_rgba(245,158,11,0.06)]">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-lg font-extrabold">
                     {MONTHS_FULL[calendarDate.getMonth()]} {calendarDate.getFullYear()}
                   </h2>
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={selectToday}
+                      className="rounded-lg border border-amber-200 px-2 py-1.5 text-[10px] font-bold text-amber-800 hover:bg-amber-50 cursor-pointer"
+                    >
+                      Hari ini
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
@@ -1726,18 +1897,27 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
                   ))}
                   {calendarDays.map((cell, idx) => (
                     <div key={idx} className="flex flex-col items-center justify-center py-1">
-                      <span
-                        className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-semibold ${
-                          cell.isToday
-                            ? 'bg-amber-400 text-neutral-950 font-extrabold shadow-xs'
-                            : cell.currentMonth
-                            ? 'text-neutral-800 hover:bg-amber-50'
-                            : 'text-neutral-300'
+                      <button
+                        type="button"
+                        disabled={!cell.currentMonth}
+                        onClick={() => setSelectedCalendarDate(
+                          new Date(calendarDate.getFullYear(), calendarDate.getMonth(), cell.day)
+                        )}
+                        aria-pressed={cell.currentMonth && isSelectedCalendarDay(cell.day)}
+                        aria-label={`${cell.day} ${MONTHS_FULL[calendarDate.getMonth()]} ${calendarDate.getFullYear()}`}
+                        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-xs font-semibold transition-colors disabled:cursor-default ${
+                          cell.currentMonth && isSelectedCalendarDay(cell.day)
+                            ? 'bg-neutral-900 text-white font-extrabold ring-2 ring-amber-300'
+                            : cell.isToday
+                              ? 'bg-amber-400 text-neutral-950 font-extrabold shadow-xs'
+                              : cell.currentMonth
+                                ? 'text-neutral-800 hover:bg-amber-50 cursor-pointer'
+                                : 'text-neutral-300'
                         }`}
                       >
                         {cell.day}
-                      </span>
-                      {cell.currentMonth && cell.hasEvent && !cell.isToday && (
+                      </button>
+                      {cell.currentMonth && cell.hasEvent && (
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-500 -mt-0.5" />
                       )}
                     </div>
@@ -1817,6 +1997,9 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
                   ))}
                 </div>
               </article>
+              <div className="lg:col-span-12">
+                {selectedDateSummaryPanel}
+              </div>
             </section>
           )}
 
@@ -1871,7 +2054,7 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
                 <div>
                   <h2 className="text-lg font-extrabold">Analitik Toko &amp; Inventaris</h2>
                   <p className="text-xs text-neutral-500 mt-0.5">
-                    Ringkasan performa kategori produk, stok, dan nilai katalog.
+                    Ringkasan performa produk, wilayah pesanan, dan jam ramai.
                   </p>
                 </div>
                 <button
@@ -1951,6 +2134,127 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
                         </div>
                       ))}
                   </div>
+                </article>
+              </div>
+
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                <article className="bg-white border border-amber-100 rounded-2xl p-5 shadow-[0_8px_30px_rgba(245,158,11,0.06)]">
+                  <div className="flex items-start justify-between gap-3 mb-4">
+                    <div>
+                      <h3 className="text-base font-extrabold">Daerah Pesanan Terbanyak</h3>
+                      <p className="text-xs text-neutral-500 mt-1">
+                        Dari {orderLocationAndTimeStats.includedOrderCount} pesanan non-batal yang dimuat (maks. 200 terbaru); ambil di toko tidak dihitung sebagai daerah.
+                      </p>
+                    </div>
+                    <MapPin className="w-5 h-5 text-amber-700 shrink-0" />
+                  </div>
+
+                  {orderLocationAndTimeStats.cities.length > 0 ? (
+                    <div className="space-y-3">
+                      {orderLocationAndTimeStats.cities.map((city) => {
+                        const maxCount = orderLocationAndTimeStats.cities[0].count;
+                        return (
+                          <div key={city.name}>
+                            <div className="flex items-center justify-between gap-3 text-xs mb-1.5">
+                              <span className="font-semibold text-neutral-800 truncate">{city.name}</span>
+                              <span className="font-bold text-neutral-600 shrink-0">
+                                {city.count} pesanan
+                              </span>
+                            </div>
+                            <div className="h-2 rounded-full bg-amber-50 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-amber-400"
+                                style={{ width: `${(city.count / maxCount) * 100}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="rounded-xl bg-[#fffdf5] p-4 text-center text-xs text-neutral-500">
+                      Belum ada data daerah pesanan.
+                    </p>
+                  )}
+                </article>
+
+                <article className="bg-white border border-amber-100 rounded-2xl p-5 shadow-[0_8px_30px_rgba(245,158,11,0.06)]">
+                  <div className="flex items-start justify-between gap-3 mb-4">
+                    <div>
+                      <h3 className="text-base font-extrabold">Jam Pesanan Teramai</h3>
+                      <p className="text-xs text-neutral-500 mt-1">
+                        Lima jam teramai dari {orderLocationAndTimeStats.includedOrderCount} pesanan non-batal yang dimuat (maks. 200 terbaru), mengikuti waktu lokal admin.
+                      </p>
+                    </div>
+                    <Clock3 className="w-5 h-5 text-amber-700 shrink-0" />
+                  </div>
+
+                  {orderLocationAndTimeStats.hours.length > 0 ? (
+                    <div className="space-y-3">
+                      {orderLocationAndTimeStats.hours.map((entry) => {
+                        const maxCount = orderLocationAndTimeStats.hours[0].count;
+                        const nextHour = (entry.hour + 1) % 24;
+                        return (
+                          <div key={entry.hour}>
+                            <div className="flex items-center justify-between gap-3 text-xs mb-1.5">
+                              <span className="font-semibold text-neutral-800">
+                                {String(entry.hour).padStart(2, '0')}.00–{String(nextHour).padStart(2, '0')}.00
+                              </span>
+                              <span className="font-bold text-neutral-600">{entry.count} pesanan</span>
+                            </div>
+                            <div className="h-2 rounded-full bg-amber-50 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-emerald-500"
+                                style={{ width: `${(entry.count / maxCount) * 100}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="rounded-xl bg-[#fffdf5] p-4 text-center text-xs text-neutral-500">
+                      Belum ada data waktu pesanan.
+                    </p>
+                  )}
+                </article>
+
+                <article className="bg-white border border-amber-100 rounded-2xl p-5 shadow-[0_8px_30px_rgba(245,158,11,0.06)]">
+                  <div className="flex items-start justify-between gap-3 mb-4">
+                    <div>
+                      <h3 className="text-base font-extrabold">Hari Pesanan Teramai</h3>
+                      <p className="text-xs text-neutral-500 mt-1">
+                        Jumlah pesanan non-batal per hari dari maksimal 200 pesanan terbaru, mengikuti tanggal lokal admin.
+                      </p>
+                    </div>
+                    <CalendarIcon className="w-5 h-5 text-amber-700 shrink-0" />
+                  </div>
+
+                  {orderLocationAndTimeStats.days.length > 0 ? (
+                    <div className="space-y-3">
+                      {orderLocationAndTimeStats.days.map((entry) => {
+                        const maxCount = orderLocationAndTimeStats.days[0].count;
+                        return (
+                          <div key={entry.day}>
+                            <div className="flex items-center justify-between gap-3 text-xs mb-1.5">
+                              <span className="font-semibold text-neutral-800">{entry.name}</span>
+                              <span className="font-bold text-neutral-600">{entry.count} pesanan</span>
+                            </div>
+                            <div className="h-2 rounded-full bg-amber-50 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-amber-500"
+                                style={{ width: `${(entry.count / maxCount) * 100}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="rounded-xl bg-[#fffdf5] p-4 text-center text-xs text-neutral-500">
+                      Belum ada data hari pesanan.
+                    </p>
+                  )}
                 </article>
               </div>
             </section>
@@ -2628,7 +2932,7 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-base sm:text-lg font-extrabold">Kalender</h2>
                 <button
-                  onClick={() => setCalendarDate(new Date())}
+                  onClick={selectToday}
                   className="text-xs font-bold text-amber-700 hover:text-amber-900 cursor-pointer"
                 >
                   Hari ini →
@@ -2666,22 +2970,34 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
 
                 {calendarDays.map((cell, idx) => (
                   <div key={idx} className="flex flex-col items-center justify-center py-0.5">
-                    <span
-                      className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold transition-colors ${
-                        cell.isToday
-                          ? 'bg-amber-400 text-neutral-950 font-extrabold shadow-xs'
-                          : cell.currentMonth
-                          ? 'text-neutral-800 hover:bg-amber-50'
-                          : 'text-neutral-300'
+                    <button
+                      type="button"
+                      disabled={!cell.currentMonth}
+                      onClick={() => setSelectedCalendarDate(
+                        new Date(calendarDate.getFullYear(), calendarDate.getMonth(), cell.day)
+                      )}
+                      aria-pressed={cell.currentMonth && isSelectedCalendarDay(cell.day)}
+                      aria-label={`${cell.day} ${MONTHS_FULL[calendarDate.getMonth()]} ${calendarDate.getFullYear()}`}
+                      className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold transition-colors disabled:cursor-default ${
+                        cell.currentMonth && isSelectedCalendarDay(cell.day)
+                          ? 'bg-neutral-900 text-white font-extrabold ring-2 ring-amber-300'
+                          : cell.isToday
+                            ? 'bg-amber-400 text-neutral-950 font-extrabold shadow-xs'
+                            : cell.currentMonth
+                              ? 'text-neutral-800 hover:bg-amber-50 cursor-pointer'
+                              : 'text-neutral-300'
                       }`}
                     >
                       {cell.day}
-                    </span>
-                    {cell.currentMonth && cell.hasEvent && !cell.isToday && (
+                    </button>
+                    {cell.currentMonth && cell.hasEvent && (
                       <span className="w-1 h-1 rounded-full bg-amber-500 -mt-0.5" />
                     )}
                   </div>
                 ))}
+              </div>
+              <div className="mt-4">
+                {selectedDateSummaryPanel}
               </div>
             </article>
           </section>
@@ -2706,15 +3022,20 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
               <button
                 type="button"
                 onClick={() => setProductModalOpen(false)}
-                className="p-1.5 rounded-lg text-neutral-500 hover:bg-amber-50 hover:text-neutral-900 cursor-pointer"
+                disabled={productSaving}
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-amber-50 hover:text-neutral-900 disabled:opacity-50 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSaveProduct} className="p-6 space-y-4">
-              {productFeedback && productFeedback.type === 'error' && (
-                <div className="px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+              {productFeedback && (
+                <div className={`px-4 py-2.5 rounded-xl border text-xs font-semibold ${
+                  productFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}>
                   {productFeedback.text}
                 </div>
               )}
@@ -2921,7 +3242,7 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
                           key={variant.id || `new-variant-${variantIndex}`}
                           className="rounded-xl border border-amber-100 bg-white p-3.5 space-y-3"
                         >
-                          <div className="grid grid-cols-[1fr_84px_auto_auto] items-end gap-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_84px_auto_auto] items-end gap-2.5">
                             <label className="block min-w-0">
                               <span className="block text-[11px] font-bold text-neutral-700 mb-1">Nama warna</span>
                               <input
@@ -3163,14 +3484,24 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
                   {selectedOrder.order_code || 'Kode pesanan'} · {selectedOrder.customer_name || 'Pelanggan'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedOrder(null)}
-                aria-label="Tutup detail pesanan"
-                className="p-1.5 rounded-lg text-neutral-500 hover:bg-amber-50 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAdminReceiptOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-2 text-xs font-extrabold text-neutral-950 hover:bg-amber-500 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak Struk</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrder(null)}
+                  aria-label="Tutup detail pesanan"
+                  className="p-1.5 rounded-lg text-neutral-500 hover:bg-amber-50 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </header>
 
             <div className="p-5 space-y-5">
@@ -3334,6 +3665,12 @@ export default function Dashboard({ onBackToStore, adminUsername = 'Admin' }) {
           </section>
         </div>
       )}
+
+      <OrderReceiptModal
+        isOpen={isAdminReceiptOpen}
+        onClose={() => setIsAdminReceiptOpen(false)}
+        order={selectedOrder}
+      />
 
       {/* Modal Konfirmasi Hapus Barang */}
       {deleteConfirmProduct && (

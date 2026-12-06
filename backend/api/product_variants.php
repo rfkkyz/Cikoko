@@ -342,14 +342,14 @@ try {
         if (!$productId || $productId < 1) {
             respondProductVariantError(400, 'ID produk wajib dipilih.');
         }
-        if (!in_array($mode, ['add', 'set'], true)) {
+        if (!in_array($mode, ['add', 'subtract', 'set'], true)) {
             respondProductVariantError(400, 'Mode perubahan stok tidak valid.');
         }
         if ($quantity === false || $quantity < 0) {
             respondProductVariantError(400, 'Jumlah stok harus berupa bilangan bulat 0 atau lebih.');
         }
-        if ($mode === 'add' && $quantity < 1) {
-            respondProductVariantError(400, 'Jumlah penambahan stok minimal 1 unit.');
+        if (in_array($mode, ['add', 'subtract'], true) && $quantity < 1) {
+            respondProductVariantError(400, 'Jumlah perubahan stok minimal 1 unit.');
         }
         if (!preg_match('/^#[0-9A-F]{6}$/', $colorHex)) {
             $colorHex = '#D9A441';
@@ -374,7 +374,12 @@ try {
                     throw new InvalidArgumentException('Produk ini memiliki varian warna. Pilih warna yang ingin diperbarui stoknya.');
                 }
                 $currentStock = max(0, (int) ($product['stock'] ?? 0));
-                $nextStock = $mode === 'add' ? ($currentStock + $quantity) : $quantity;
+                if ($mode === 'subtract' && $quantity > $currentStock) {
+                    throw new InvalidArgumentException('Stok produk tidak mencukupi untuk dikurangi sebanyak itu.');
+                }
+                $nextStock = $mode === 'add'
+                    ? $currentStock + $quantity
+                    : ($mode === 'subtract' ? $currentStock - $quantity : $quantity);
                 $updateProductStmt = $pdo->prepare('UPDATE products SET stock = ? WHERE id = ?');
                 $updateProductStmt->execute([$nextStock, $productId]);
                 $pdo->commit();
@@ -431,9 +436,18 @@ try {
                 $targetVariant = $vStmt->fetch();
             }
 
+            if (!$targetVariant && $mode === 'subtract') {
+                throw new InvalidArgumentException('Varian warna tidak ditemukan untuk pengurangan stok.');
+            }
+
             if ($targetVariant) {
                 $currentVarStock = max(0, (int) ($targetVariant['stock'] ?? 0));
-                $nextVarStock = $mode === 'add' ? ($currentVarStock + $quantity) : $quantity;
+                if ($mode === 'subtract' && $quantity > $currentVarStock) {
+                    throw new InvalidArgumentException('Stok varian tidak mencukupi untuk dikurangi sebanyak itu.');
+                }
+                $nextVarStock = $mode === 'add'
+                    ? $currentVarStock + $quantity
+                    : ($mode === 'subtract' ? $currentVarStock - $quantity : $quantity);
                 $uStmt = $pdo->prepare('UPDATE product_color_variants SET stock = ? WHERE id = ?');
                 $uStmt->execute([$nextVarStock, (int) $targetVariant['id']]);
             } else {

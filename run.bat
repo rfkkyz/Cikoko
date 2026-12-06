@@ -52,4 +52,27 @@ echo       Tunnel publik akan dijalankan otomatis oleh Vite Dev Server.
 echo [4/4] Memulai Frontend Vite Dev Server...
 echo.
 cd /d "%~dp0frontend"
+
+where node >NUL 2>&1
+if errorlevel 1 (
+    echo       Error: Node.js tidak ditemukan. Install Node.js, lalu jalankan lagi run.bat.
+    pause
+    exit /b 1
+)
+
+if not exist "node_modules\.bin\vite.cmd" (
+    echo       Menginstal dependency frontend...
+    npm ci
+    if errorlevel 1 (
+        echo       Error: npm ci gagal. Jalankan "npm ci" secara manual untuk melihat detailnya.
+        pause
+        exit /b 1
+    )
+)
+
+echo       Memastikan port 5173 tersedia...
+for /f "tokens=5" %%P in ('netstat -ano ^| findstr ":5173 .*LISTENING"') do (
+    taskkill /PID %%P /T /F >NUL 2>&1
+)
+
 npm run dev
